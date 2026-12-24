@@ -12,7 +12,10 @@ import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
@@ -50,6 +53,7 @@ class MainActivity : AppCompatActivity() {
         }
 
     private lateinit var tvServerBadge: TextView
+    private lateinit var mainTabIndicator: View
     private lateinit var tabPickup: TextView
     private lateinit var tabSend: TextView
     private lateinit var layoutPickupCard: LinearLayout
@@ -61,6 +65,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvFetchResult: TextView
     private lateinit var btnFetchAction: MaterialButton
 
+    private lateinit var subTabIndicator: View
     private lateinit var subTabFile: TextView
     private lateinit var subTabText: TextView
     private lateinit var btnDropzoneUpload: LinearLayout
@@ -72,6 +77,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var layoutResult: LinearLayout
     private lateinit var tvPickupCode: TextView
 
+    private var isPickupTab = true
+    private var isFileSubTab = true
     private var lastCode: String = ""
     private var lastFetchedUrl: String = ""
     private var lastFetchedText: String = ""
@@ -86,6 +93,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         tvServerBadge = findViewById(R.id.tvServerBadge)
+        mainTabIndicator = findViewById(R.id.mainTabIndicator)
         tabPickup = findViewById(R.id.tabPickup)
         tabSend = findViewById(R.id.tabSend)
         layoutPickupCard = findViewById(R.id.layoutPickupCard)
@@ -103,6 +111,7 @@ class MainActivity : AppCompatActivity() {
         tvFetchResult = findViewById(R.id.tvFetchResult)
         btnFetchAction = findViewById(R.id.btnFetchAction)
 
+        subTabIndicator = findViewById(R.id.subTabIndicator)
         subTabFile = findViewById(R.id.subTabFile)
         subTabText = findViewById(R.id.subTabText)
         btnDropzoneUpload = findViewById(R.id.btnDropzoneUpload)
@@ -116,6 +125,11 @@ class MainActivity : AppCompatActivity() {
 
         refreshServerBadge()
         setupCodeInputs()
+        initTabIndicators()
+        applyPressBounce(findViewById(R.id.btnFetch))
+        applyPressBounce(btnDropzoneUpload)
+        applyPressBounce(findViewById(R.id.btnSendText))
+        applyPressBounce(findViewById(R.id.btnOpenSettings))
 
         findViewById<ImageButton>(R.id.btnOpenSettings).setOnClickListener {
             showSettingsSheet()
@@ -200,40 +214,127 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun switchMainTab(isPickup: Boolean) {
-        if (isPickup) {
-            tabPickup.setBackgroundResource(R.drawable.bg_segmented_active)
-            tabPickup.setTextColor(Color.parseColor("#F4F4F5"))
-            tabSend.background = null
-            tabSend.setTextColor(Color.parseColor("#A1A1AA"))
-            layoutPickupCard.visibility = View.VISIBLE
-            layoutSendCard.visibility = View.GONE
-        } else {
-            tabSend.setBackgroundResource(R.drawable.bg_segmented_active)
-            tabSend.setTextColor(Color.parseColor("#F4F4F5"))
-            tabPickup.background = null
-            tabPickup.setTextColor(Color.parseColor("#A1A1AA"))
-            layoutPickupCard.visibility = View.GONE
-            layoutSendCard.visibility = View.VISIBLE
+    private fun initTabIndicators() {
+        tabPickup.post {
+            val w = tabPickup.width
+            if (w > 0) {
+                mainTabIndicator.layoutParams = mainTabIndicator.layoutParams.apply { width = w }
+                mainTabIndicator.translationX = if (isPickupTab) 0f else w.toFloat()
+            }
+        }
+        subTabFile.post {
+            val w = subTabFile.width
+            if (w > 0) {
+                subTabIndicator.layoutParams = subTabIndicator.layoutParams.apply { width = w }
+                subTabIndicator.translationX = if (isFileSubTab) 0f else w.toFloat()
+            }
         }
     }
 
-    private fun switchSendSubTab(isFile: Boolean) {
-        if (isFile) {
-            subTabFile.setBackgroundResource(R.drawable.bg_segmented_active)
-            subTabFile.setTextColor(Color.parseColor("#F4F4F5"))
-            subTabText.background = null
-            subTabText.setTextColor(Color.parseColor("#A1A1AA"))
-            btnDropzoneUpload.visibility = View.VISIBLE
-            layoutTextInputArea.visibility = View.GONE
-        } else {
-            subTabText.setBackgroundResource(R.drawable.bg_segmented_active)
-            subTabText.setTextColor(Color.parseColor("#F4F4F5"))
-            subTabFile.background = null
-            subTabFile.setTextColor(Color.parseColor("#A1A1AA"))
-            btnDropzoneUpload.visibility = View.GONE
-            layoutTextInputArea.visibility = View.VISIBLE
+    private fun applyPressBounce(view: View) {
+        view.setOnTouchListener { v, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.97f).scaleY(0.97f).setDuration(90).start()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(140).setInterpolator(OvershootInterpolator(1.5f)).start()
+            }
+            false
         }
+    }
+
+    private fun switchMainTab(isPickup: Boolean) {
+        if (isPickupTab == isPickup) return
+        isPickupTab = isPickup
+
+        val targetX = if (isPickup) 0f else tabPickup.width.toFloat()
+        if (tabPickup.width > 0) {
+            mainTabIndicator.layoutParams = mainTabIndicator.layoutParams.apply { width = tabPickup.width }
+            mainTabIndicator.animate()
+                .translationX(targetX)
+                .setDuration(240)
+                .setInterpolator(DecelerateInterpolator(1.6f))
+                .start()
+        }
+
+        val incoming = if (isPickup) layoutPickupCard else layoutSendCard
+        val outgoing = if (isPickup) layoutSendCard else layoutPickupCard
+        val shift = (resources.displayMetrics.density * 28f) * (if (isPickup) -1f else 1f)
+
+        tabPickup.setTextColor(Color.parseColor(if (isPickup) "#F4F4F5" else "#A1A1AA"))
+        tabSend.setTextColor(Color.parseColor(if (isPickup) "#A1A1AA" else "#F4F4F5"))
+
+        outgoing.animate().cancel()
+        incoming.animate().cancel()
+
+        outgoing.animate()
+            .alpha(0f)
+            .translationX(-shift)
+            .setDuration(160)
+            .setInterpolator(DecelerateInterpolator())
+            .withEndAction {
+                outgoing.visibility = View.GONE
+                outgoing.alpha = 1f
+                outgoing.translationX = 0f
+            }
+            .start()
+
+        incoming.alpha = 0f
+        incoming.translationX = shift
+        incoming.visibility = View.VISIBLE
+        incoming.animate()
+            .alpha(1f)
+            .translationX(0f)
+            .setDuration(230)
+            .setStartDelay(50)
+            .setInterpolator(DecelerateInterpolator(1.6f))
+            .start()
+    }
+
+    private fun switchSendSubTab(isFile: Boolean) {
+        if (isFileSubTab == isFile) return
+        isFileSubTab = isFile
+
+        val targetX = if (isFile) 0f else subTabFile.width.toFloat()
+        if (subTabFile.width > 0) {
+            subTabIndicator.layoutParams = subTabIndicator.layoutParams.apply { width = subTabFile.width }
+            subTabIndicator.animate()
+                .translationX(targetX)
+                .setDuration(210)
+                .setInterpolator(DecelerateInterpolator(1.6f))
+                .start()
+        }
+
+        subTabFile.setTextColor(Color.parseColor(if (isFile) "#F4F4F5" else "#A1A1AA"))
+        subTabText.setTextColor(Color.parseColor(if (isFile) "#A1A1AA" else "#F4F4F5"))
+
+        val incoming = if (isFile) btnDropzoneUpload else layoutTextInputArea
+        val outgoing = if (isFile) layoutTextInputArea else btnDropzoneUpload
+        val shift = (resources.displayMetrics.density * 20f) * (if (isFile) -1f else 1f)
+
+        outgoing.animate().cancel()
+        incoming.animate().cancel()
+
+        outgoing.animate()
+            .alpha(0f)
+            .translationX(-shift)
+            .setDuration(140)
+            .withEndAction {
+                outgoing.visibility = View.GONE
+                outgoing.alpha = 1f
+                outgoing.translationX = 0f
+            }
+            .start()
+
+        incoming.alpha = 0f
+        incoming.translationX = shift
+        incoming.visibility = View.VISIBLE
+        incoming.animate()
+            .alpha(1f)
+            .translationX(0f)
+            .setDuration(210)
+            .setStartDelay(40)
+            .setInterpolator(DecelerateInterpolator(1.6f))
+            .start()
     }
 
     private fun setupCodeInputs() {
@@ -602,7 +703,17 @@ class MainActivity : AppCompatActivity() {
         progressUpload.visibility = View.GONE
         tvStatus.text = statusText
         tvPickupCode.text = code
+        layoutResult.alpha = 0f
+        layoutResult.scaleX = 0.94f
+        layoutResult.scaleY = 0.94f
         layoutResult.visibility = View.VISIBLE
+        layoutResult.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(240)
+            .setInterpolator(OvershootInterpolator(1.2f))
+            .start()
         copyToClipboard("取件码", code)
     }
 
