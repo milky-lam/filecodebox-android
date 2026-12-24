@@ -195,7 +195,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<MaterialButton>(R.id.btnCopyLink).setOnClickListener {
-            val link = "${currentServerUrl()}/?code=$lastCode"
+            val link = "${currentServerUrl()}/#/?code=$lastCode"
             copyToClipboard("取件链接", link)
         }
 
