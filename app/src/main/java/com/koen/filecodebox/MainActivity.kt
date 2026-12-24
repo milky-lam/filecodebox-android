@@ -6,7 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.KeyEvent
@@ -23,16 +25,29 @@ import androidx.core.content.IntentCompat
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.chip.ChipGroup
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class MainActivity : AppCompatActivity() {
 
     private val client = FileCodeBoxClient()
+    private val updater = AppUpdater()
     private val uiScope = CoroutineScope(Dispatchers.Main + Job())
+    private var pendingApkFile: File? = null
+
+    private val installPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            val apk = pendingApkFile
+            if (apk != null && updater.canInstallPackages(this)) {
+                pendingApkFile = null
+                startActivity(updater.buildInstallIntent(this, apk))
+            }
+        }
 
     private lateinit var tvServerBadge: TextView
     private lateinit var tabPickup: TextView
@@ -171,12 +186,18 @@ class MainActivity : AppCompatActivity() {
         }
 
         handleShareIntent(intent)
+        if (intent?.action != Intent.ACTION_SEND) {
+            checkForUpdates(silent = true)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleShareIntent(intent)
+        if (intent?.action != Intent.ACTION_SEND) {
+            checkForUpdates(silent = true)
+        }
     }
 
     private fun switchMainTab(isPickup: Boolean) {
@@ -272,6 +293,10 @@ class MainActivity : AppCompatActivity() {
         val etUrl = view.findViewById<EditText>(R.id.etServerUrl)
         val etPwd = view.findViewById<EditText>(R.id.etAdminPassword)
         val btnSave = view.findViewById<View>(R.id.btnSaveSettings)
+        val tvVersion = view.findViewById<TextView>(R.id.tvAppVersion)
+        val btnCheckUpdate = view.findViewById<View>(R.id.btnCheckUpdate)
+
+        tvVersion.text = "当前版本 v${AppUpdater.currentVersionName(this)}"
 
         val prefs = getSharedPreferences("fcb_prefs", Context.MODE_PRIVATE)
         etUrl.setText(prefs.getString("server_url", "https://file.lamkc.dpdns.org"))
@@ -289,8 +314,120 @@ class MainActivity : AppCompatActivity() {
             dialog.dismiss()
             Toast.makeText(this, "服务器与密码已保存", Toast.LENGTH_SHORT).show()
         }
+
+        btnCheckUpdate.setOnClickListener {
+            dialog.dismiss()
+            checkForUpdates(silent = false)
+        }
+
         dialog.setContentView(view)
         dialog.show()
+    }
+
+    private fun checkForUpdates(silent: Boolean) {
+        if (!silent) {
+            Toast.makeText(this, "正在检查新版本...", Toast.LENGTH_SHORT).show()
+        }
+        val localVer = AppUpdater.currentVersionName(this)
+        uiScope.launch {
+            try {
+                val release = withContext(Dispatchers.IO) { updater.checkLatestRelease() }
+                if (release == null || !AppUpdater.isNewerVersion(release.versionName, localVer)) {
+                    if (!silent) {
+                        Toast.makeText(this@MainActivity, "当前已是最新版本 (v$localVer)", Toast.LENGTH_SHORT).show()
+                    }
+                    return@launch
+                }
+                showUpdateAvailableDialog(release, localVer)
+            } catch (e: Exception) {
+                if (!silent) {
+                    Toast.makeText(this@MainActivity, "检查更新失败：${e.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun showUpdateAvailableDialog(release: ReleaseInfo, localVer: String) {
+        val sizeStr = if (release.sizeBytes > 0) {
+            String.format("%.1f MB", release.sizeBytes / 1024.0 / 1024.0)
+        } else {
+            "未知大小"
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("发现新版本 ${release.tagName}")
+            .setMessage("当前版本：v$localVer\n最新版本：${release.tagName}（$sizeStr）\n\n更新内容：\n${release.releaseNotes}")
+            .setPositiveButton("立即更新") { _, _ ->
+                startDownloadAndInstall(release)
+            }
+            .setNegativeButton("暂不更新", null)
+            .show()
+    }
+
+    private fun startDownloadAndInstall(release: ReleaseInfo) {
+        val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            setPadding(48, 32, 48, 12)
+        }
+        val statusView = TextView(this).apply {
+            text = "正在连接 GitHub 下载安装包..."
+            setPadding(48, 8, 48, 24)
+            textSize = 13f
+            setTextColor(Color.parseColor("#A1A1AA"))
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(progressBar)
+            addView(statusView)
+        }
+        val dlg = MaterialAlertDialogBuilder(this)
+            .setTitle("正在下载 ${release.tagName}")
+            .setView(container)
+            .setCancelable(false)
+            .create()
+        dlg.show()
+
+        uiScope.launch {
+            try {
+                val apkFile = withContext(Dispatchers.IO) {
+                    updater.downloadApk(this@MainActivity, release.apkUrl) { pct, dlMb, totalMb ->
+                        runOnUiThread {
+                            progressBar.progress = pct
+                            statusView.text = if (totalMb > 0) {
+                                String.format("已下载 %.1f / %.1f MB (%d%%)", dlMb, totalMb, pct)
+                            } else {
+                                String.format("已下载 %.1f MB...", dlMb)
+                            }
+                        }
+                    }
+                }
+                dlg.dismiss()
+                installApkFile(apkFile)
+            } catch (e: Exception) {
+                dlg.dismiss()
+                Toast.makeText(this@MainActivity, "下载更新失败：${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun installApkFile(apkFile: File) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !updater.canInstallPackages(this)) {
+            pendingApkFile = apkFile
+            MaterialAlertDialogBuilder(this)
+                .setTitle("需要安装权限")
+                .setMessage("请在系统设置中允许「快递柜」安装未知应用，授权后将自动继续安装。")
+                .setPositiveButton("去授权") { _, _ ->
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName")
+                    )
+                    installPermissionLauncher.launch(intent)
+                }
+                .setNegativeButton("取消", null)
+                .show()
+            return
+        }
+        startActivity(updater.buildInstallIntent(this, apkFile))
     }
 
     private fun refreshServerBadge() {

@@ -11,8 +11,8 @@ android {
         applicationId = "com.koen.filecodebox"
         minSdk = 24
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 4
+        versionName = (project.findProperty("versionName") as String?) ?: "1.0.4"
     }
 
     buildTypes {
