@@ -58,10 +58,11 @@ class AppUpdater {
         .build()
 
     fun checkLatestRelease(): ReleaseInfo? {
-        // 使用网页版 /releases/latest 302 重定向获取最新版本号，避免 api.github.com 在共享 IP 下触发 403 限流
+        // 使用网页版 /releases/latest?_t=时间戳 302 重定向获取最新版本号，避免 API 403 限流和 CDN 缓存延迟
         val req = Request.Builder()
-            .url(LATEST_RELEASE_PAGE)
+            .url("$LATEST_RELEASE_PAGE?_t=${System.currentTimeMillis()}")
             .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) FileCodeBox-Updater")
+            .header("Cache-Control", "no-cache")
             .get()
             .build()
 
