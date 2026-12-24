@@ -3,6 +3,7 @@ name: Build Android APK
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
   workflow_dispatch:
 
 permissions:
@@ -26,8 +27,21 @@ jobs:
         with:
           gradle-version: 8.7
 
+      - name: Resolve version
+        id: ver
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${{ github.ref_name }}"
+            VER="${TAG#v}"
+          else
+            TAG="v1.0.${{ github.run_number }}"
+            VER="1.0.${{ github.run_number }}"
+          fi
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+          echo "ver=$VER" >> $GITHUB_OUTPUT
+
       - name: Build Debug APK
-        run: gradle assembleDebug -PversionCode=${{ github.run_number }} -PversionName=1.0.${{ github.run_number }} --no-daemon
+        run: gradle assembleDebug -PversionCode=${{ github.run_number }} -PversionName=${{ steps.ver.outputs.ver }} --no-daemon
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
@@ -36,8 +50,9 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
 
       - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: 快递柜 v1.0.${{ github.run_number }}
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: 快递柜 ${{ steps.ver.outputs.tag }}
           files: app/build/outputs/apk/debug/app-debug.apk
