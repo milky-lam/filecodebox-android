@@ -1,5 +1,12 @@
 <resources>
-    <style name="Theme.FileCodeBoxShare" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="colorPrimary">#2563EB</item>
+    <style name="Theme.FileCodeBoxShare" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#6366F1</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSecondary">#8B5CF6</item>
+        <item name="android:windowBackground">#101012</item>
+        <item name="android:statusBarColor">#101012</item>
+        <item name="android:navigationBarColor">#101012</item>
+        <item name="colorSurface">#18181B</item>
+        <item name="colorOnSurface">#F4F4F5</item>
     </style>
 </resources>

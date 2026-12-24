@@ -4,10 +4,15 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.KeyEvent
 import android.view.View
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -15,7 +20,9 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.IntentCompat
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.chip.ChipGroup
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,17 +34,33 @@ class MainActivity : AppCompatActivity() {
     private val client = FileCodeBoxClient()
     private val uiScope = CoroutineScope(Dispatchers.Main + Job())
 
-    private lateinit var etServerUrl: EditText
-    private lateinit var etAdminPassword: EditText
+    private lateinit var tvServerBadge: TextView
+    private lateinit var tabPickup: TextView
+    private lateinit var tabSend: TextView
+    private lateinit var layoutPickupCard: LinearLayout
+    private lateinit var layoutSendCard: LinearLayout
+
+    private lateinit var codeBoxes: List<EditText>
+    private lateinit var layoutFetchResultCard: LinearLayout
+    private lateinit var tvFetchTitle: TextView
+    private lateinit var tvFetchResult: TextView
+    private lateinit var btnFetchAction: MaterialButton
+
+    private lateinit var subTabFile: TextView
+    private lateinit var subTabText: TextView
+    private lateinit var btnDropzoneUpload: LinearLayout
+    private lateinit var layoutTextInputArea: LinearLayout
     private lateinit var etShareText: EditText
-    private lateinit var etPickupCodeInput: EditText
+    private lateinit var chipGroupExpire: ChipGroup
     private lateinit var progressUpload: ProgressBar
     private lateinit var tvStatus: TextView
     private lateinit var layoutResult: LinearLayout
     private lateinit var tvPickupCode: TextView
-    private lateinit var tvFetchResult: TextView
 
     private var lastCode: String = ""
+    private var lastFetchedUrl: String = ""
+    private var lastFetchedText: String = ""
+    private var lastFetchedIsText: Boolean = true
 
     private val pickFileLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) startUploadUri(uri)
@@ -47,38 +70,89 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        etServerUrl = findViewById(R.id.etServerUrl)
-        etAdminPassword = findViewById(R.id.etAdminPassword)
+        tvServerBadge = findViewById(R.id.tvServerBadge)
+        tabPickup = findViewById(R.id.tabPickup)
+        tabSend = findViewById(R.id.tabSend)
+        layoutPickupCard = findViewById(R.id.layoutPickupCard)
+        layoutSendCard = findViewById(R.id.layoutSendCard)
+
+        codeBoxes = listOf(
+            findViewById(R.id.etCode1),
+            findViewById(R.id.etCode2),
+            findViewById(R.id.etCode3),
+            findViewById(R.id.etCode4),
+            findViewById(R.id.etCode5),
+        )
+        layoutFetchResultCard = findViewById(R.id.layoutFetchResultCard)
+        tvFetchTitle = findViewById(R.id.tvFetchTitle)
+        tvFetchResult = findViewById(R.id.tvFetchResult)
+        btnFetchAction = findViewById(R.id.btnFetchAction)
+
+        subTabFile = findViewById(R.id.subTabFile)
+        subTabText = findViewById(R.id.subTabText)
+        btnDropzoneUpload = findViewById(R.id.btnDropzoneUpload)
+        layoutTextInputArea = findViewById(R.id.layoutTextInputArea)
         etShareText = findViewById(R.id.etShareText)
-        etPickupCodeInput = findViewById(R.id.etPickupCodeInput)
+        chipGroupExpire = findViewById(R.id.chipGroupExpire)
         progressUpload = findViewById(R.id.progressUpload)
         tvStatus = findViewById(R.id.tvStatus)
         layoutResult = findViewById(R.id.layoutResult)
         tvPickupCode = findViewById(R.id.tvPickupCode)
-        tvFetchResult = findViewById(R.id.tvFetchResult)
 
-        val prefs = getSharedPreferences("fcb_prefs", Context.MODE_PRIVATE)
-        val savedUrl = prefs.getString("server_url", "https://file.lamkc.dpdns.org") ?: "https://file.lamkc.dpdns.org"
-        val savedPwd = prefs.getString("admin_pwd", "") ?: ""
-        etServerUrl.setText(savedUrl)
-        etAdminPassword.setText(savedPwd)
+        refreshServerBadge()
+        setupCodeInputs()
 
-        findViewById<MaterialButton>(R.id.btnSaveServer).setOnClickListener {
-            val u = currentServerUrl()
-            val p = etAdminPassword.text.toString()
-            prefs.edit()
-                .putString("server_url", u)
-                .putString("admin_pwd", p)
-                .remove("auth_token")
-                .apply()
-            Toast.makeText(this, "服务器与密码已保存", Toast.LENGTH_SHORT).show()
+        findViewById<ImageButton>(R.id.btnOpenSettings).setOnClickListener {
+            showSettingsSheet()
         }
 
-        findViewById<MaterialButton>(R.id.btnPickFile).setOnClickListener {
+        tabPickup.setOnClickListener { switchMainTab(isPickup = true) }
+        tabSend.setOnClickListener { switchMainTab(isPickup = false) }
+
+        subTabFile.setOnClickListener { switchSendSubTab(isFile = true) }
+        subTabText.setOnClickListener { switchSendSubTab(isFile = false) }
+
+        findViewById<TextView>(R.id.btnClearCode).setOnClickListener {
+            codeBoxes.forEach { it.setText("") }
+            codeBoxes.first().requestFocus()
+            layoutFetchResultCard.visibility = View.GONE
+        }
+
+        findViewById<TextView>(R.id.btnPasteCode).setOnClickListener {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val clip = cm.primaryClip?.getItemAt(0)?.text?.toString()?.trim().orEmpty()
+            if (clip.isEmpty()) {
+                Toast.makeText(this, "剪贴板为空", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            fillCodeBoxes(clip)
+            if (collectPickupCode().length >= 5) {
+                startFetch(collectPickupCode())
+            }
+        }
+
+        findViewById<View>(R.id.btnFetch).setOnClickListener {
+            val code = collectPickupCode()
+            if (code.isEmpty()) {
+                Toast.makeText(this, "请输入取件码", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            startFetch(code)
+        }
+
+        btnFetchAction.setOnClickListener {
+            if (lastFetchedIsText) {
+                copyToClipboard("取件文本", lastFetchedText)
+            } else if (lastFetchedUrl.isNotBlank()) {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(lastFetchedUrl)))
+            }
+        }
+
+        btnDropzoneUpload.setOnClickListener {
             pickFileLauncher.launch("*/*")
         }
 
-        findViewById<MaterialButton>(R.id.btnSendText).setOnClickListener {
+        findViewById<View>(R.id.btnSendText).setOnClickListener {
             val txt = etShareText.text.toString()
             if (txt.isBlank()) {
                 Toast.makeText(this, "请先输入要分享的文字", Toast.LENGTH_SHORT).show()
@@ -96,15 +170,6 @@ class MainActivity : AppCompatActivity() {
             copyToClipboard("取件链接", link)
         }
 
-        findViewById<MaterialButton>(R.id.btnFetch).setOnClickListener {
-            val code = etPickupCodeInput.text.toString().trim()
-            if (code.isEmpty()) {
-                Toast.makeText(this, "请输入取件码", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            startFetch(code)
-        }
-
         handleShareIntent(intent)
     }
 
@@ -114,15 +179,149 @@ class MainActivity : AppCompatActivity() {
         handleShareIntent(intent)
     }
 
+    private fun switchMainTab(isPickup: Boolean) {
+        if (isPickup) {
+            tabPickup.setBackgroundResource(R.drawable.bg_segmented_active)
+            tabPickup.setTextColor(Color.parseColor("#F4F4F5"))
+            tabSend.background = null
+            tabSend.setTextColor(Color.parseColor("#A1A1AA"))
+            layoutPickupCard.visibility = View.VISIBLE
+            layoutSendCard.visibility = View.GONE
+        } else {
+            tabSend.setBackgroundResource(R.drawable.bg_segmented_active)
+            tabSend.setTextColor(Color.parseColor("#F4F4F5"))
+            tabPickup.background = null
+            tabPickup.setTextColor(Color.parseColor("#A1A1AA"))
+            layoutPickupCard.visibility = View.GONE
+            layoutSendCard.visibility = View.VISIBLE
+        }
+    }
+
+    private fun switchSendSubTab(isFile: Boolean) {
+        if (isFile) {
+            subTabFile.setBackgroundResource(R.drawable.bg_segmented_active)
+            subTabFile.setTextColor(Color.parseColor("#F4F4F5"))
+            subTabText.background = null
+            subTabText.setTextColor(Color.parseColor("#A1A1AA"))
+            btnDropzoneUpload.visibility = View.VISIBLE
+            layoutTextInputArea.visibility = View.GONE
+        } else {
+            subTabText.setBackgroundResource(R.drawable.bg_segmented_active)
+            subTabText.setTextColor(Color.parseColor("#F4F4F5"))
+            subTabFile.background = null
+            subTabFile.setTextColor(Color.parseColor("#A1A1AA"))
+            btnDropzoneUpload.visibility = View.GONE
+            layoutTextInputArea.visibility = View.VISIBLE
+        }
+    }
+
+    private fun setupCodeInputs() {
+        var programmatic = false
+        codeBoxes.forEachIndexed { idx, et ->
+            et.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    if (programmatic) return
+                    val txt = s?.toString()?.trim().orEmpty()
+                    if (txt.length > 1 && idx == 0) {
+                        programmatic = true
+                        fillCodeBoxes(txt)
+                        programmatic = false
+                        return
+                    }
+                    if (txt.length == 1 && idx < codeBoxes.lastIndex) {
+                        codeBoxes[idx + 1].requestFocus()
+                    }
+                }
+            })
+            et.setOnKeyListener { _, keyCode, event ->
+                if (keyCode == KeyEvent.KEYCODE_DEL && event.action == KeyEvent.ACTION_DOWN) {
+                    if (et.text.isNullOrEmpty() && idx > 0) {
+                        codeBoxes[idx - 1].setText("")
+                        codeBoxes[idx - 1].requestFocus()
+                        return@setOnKeyListener true
+                    }
+                }
+                false
+            }
+        }
+    }
+
+    private fun fillCodeBoxes(raw: String) {
+        val clean = raw.replace(Regex("[^A-Za-z0-9]"), "")
+        for (i in codeBoxes.indices) {
+            if (i < codeBoxes.lastIndex) {
+                codeBoxes[i].setText(if (i < clean.length) clean[i].toString() else "")
+            } else {
+                val rest = if (clean.length > i) clean.substring(i) else ""
+                codeBoxes[i].setText(rest)
+                codeBoxes[i].setSelection(rest.length)
+            }
+        }
+        codeBoxes.last().requestFocus()
+    }
+
+    private fun collectPickupCode(): String {
+        return codeBoxes.joinToString("") { it.text.toString().trim() }
+    }
+
+    private fun showSettingsSheet() {
+        val dialog = BottomSheetDialog(this)
+        val view = layoutInflater.inflate(R.layout.dialog_settings, null)
+        val etUrl = view.findViewById<EditText>(R.id.etServerUrl)
+        val etPwd = view.findViewById<EditText>(R.id.etAdminPassword)
+        val btnSave = view.findViewById<View>(R.id.btnSaveSettings)
+
+        val prefs = getSharedPreferences("fcb_prefs", Context.MODE_PRIVATE)
+        etUrl.setText(prefs.getString("server_url", "https://file.lamkc.dpdns.org"))
+        etPwd.setText(prefs.getString("admin_pwd", ""))
+
+        btnSave.setOnClickListener {
+            val u = etUrl.text.toString().trim().trimEnd('/').ifEmpty { "https://file.lamkc.dpdns.org" }
+            val p = etPwd.text.toString()
+            prefs.edit()
+                .putString("server_url", u)
+                .putString("admin_pwd", p)
+                .remove("auth_token")
+                .apply()
+            refreshServerBadge()
+            dialog.dismiss()
+            Toast.makeText(this, "服务器与密码已保存", Toast.LENGTH_SHORT).show()
+        }
+        dialog.setContentView(view)
+        dialog.show()
+    }
+
+    private fun refreshServerBadge() {
+        val prefs = getSharedPreferences("fcb_prefs", Context.MODE_PRIVATE)
+        val url = prefs.getString("server_url", "https://file.lamkc.dpdns.org") ?: "https://file.lamkc.dpdns.org"
+        val host = url.removePrefix("https://").removePrefix("http://").trimEnd('/')
+        val hasPwd = !prefs.getString("admin_pwd", "").isNullOrBlank()
+        tvServerBadge.text = if (hasPwd) "● $host · 已配置密码" else "● $host · 访客模式"
+        tvServerBadge.setTextColor(Color.parseColor(if (hasPwd) "#34D399" else "#A1A1AA"))
+    }
+
+    private fun selectedExpire(): Pair<Int, String> {
+        return when (chipGroupExpire.checkedChipId) {
+            R.id.chip7Days -> 7 to "day"
+            R.id.chip1Count -> 1 to "count"
+            else -> 1 to "day"
+        }
+    }
+
     private fun handleShareIntent(intent: Intent?) {
         if (intent?.action != Intent.ACTION_SEND) return
+        switchMainTab(isPickup = false)
         val streamUri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
         if (streamUri != null) {
+            switchSendSubTab(isFile = true)
             startUploadUri(streamUri)
             return
         }
         val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
         if (!sharedText.isNullOrBlank()) {
+            switchSendSubTab(isFile = false)
             etShareText.setText(sharedText)
             startUploadText(sharedText)
         }
@@ -132,7 +331,7 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences("fcb_prefs", Context.MODE_PRIVATE)
         val cached = prefs.getString("auth_token", null)
         if (!cached.isNullOrBlank()) return cached
-        val pwd = etAdminPassword.text.toString()
+        val pwd = prefs.getString("admin_pwd", "").orEmpty()
         if (pwd.isBlank()) return null
         val tok = client.login(server, pwd)
         prefs.edit().putString("auth_token", tok).apply()
@@ -142,7 +341,7 @@ class MainActivity : AppCompatActivity() {
     private fun refreshAuthToken(server: String): String? {
         val prefs = getSharedPreferences("fcb_prefs", Context.MODE_PRIVATE)
         prefs.edit().remove("auth_token").apply()
-        val pwd = etAdminPassword.text.toString()
+        val pwd = prefs.getString("admin_pwd", "").orEmpty()
         if (pwd.isBlank()) return null
         val tok = client.login(server, pwd)
         prefs.edit().putString("auth_token", tok).apply()
@@ -151,8 +350,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun startUploadUri(uri: Uri) {
         val server = currentServerUrl()
+        val (expVal, expStyle) = selectedExpire()
         layoutResult.visibility = View.GONE
         progressUpload.visibility = View.VISIBLE
+        progressUpload.isIndeterminate = false
         progressUpload.progress = 0
         tvStatus.text = "准备上传..."
 
@@ -161,7 +362,7 @@ class MainActivity : AppCompatActivity() {
                 val res = withContext(Dispatchers.IO) {
                     var tok = ensureAuthToken(server)
                     try {
-                        client.uploadUri(server, tok, contentResolver, uri) { pct, msg ->
+                        client.uploadUri(server, tok, contentResolver, uri, expVal, expStyle) { pct, msg ->
                             runOnUiThread {
                                 progressUpload.progress = pct
                                 tvStatus.text = msg
@@ -171,7 +372,7 @@ class MainActivity : AppCompatActivity() {
                         val m = e.message.orEmpty()
                         if (m.contains("401") || m.contains("403")) {
                             tok = refreshAuthToken(server)
-                            client.uploadUri(server, tok, contentResolver, uri) { pct, msg ->
+                            client.uploadUri(server, tok, contentResolver, uri, expVal, expStyle) { pct, msg ->
                                 runOnUiThread {
                                     progressUpload.progress = pct
                                     tvStatus.text = msg
@@ -192,22 +393,23 @@ class MainActivity : AppCompatActivity() {
 
     private fun startUploadText(txt: String) {
         val server = currentServerUrl()
+        val (expVal, expStyle) = selectedExpire()
         layoutResult.visibility = View.GONE
         progressUpload.visibility = View.VISIBLE
         progressUpload.isIndeterminate = true
-        tvStatus.text = "正在上传文本..."
+        tvStatus.text = "正在生成取件码..."
 
         uiScope.launch {
             try {
                 val code = withContext(Dispatchers.IO) {
                     var tok = ensureAuthToken(server)
                     try {
-                        client.shareText(server, tok, txt)
+                        client.shareText(server, tok, txt, expVal, expStyle)
                     } catch (e: Exception) {
                         val m = e.message.orEmpty()
                         if (m.contains("401") || m.contains("403")) {
                             tok = refreshAuthToken(server)
-                            client.shareText(server, tok, txt)
+                            client.shareText(server, tok, txt, expVal, expStyle)
                         } else {
                             throw e
                         }
@@ -225,23 +427,35 @@ class MainActivity : AppCompatActivity() {
 
     private fun startFetch(code: String) {
         val server = currentServerUrl()
-        tvFetchResult.visibility = View.VISIBLE
-        tvFetchResult.text = "正在查询取件码 $code ..."
+        layoutFetchResultCard.visibility = View.VISIBLE
+        tvFetchTitle.text = "正在提取..."
+        tvFetchResult.text = "正在向服务器查询取件码 $code ..."
+        btnFetchAction.visibility = View.GONE
 
         uiScope.launch {
             try {
                 val res = withContext(Dispatchers.IO) {
                     client.fetchByCode(server, code)
                 }
+                lastFetchedIsText = res.isText
+                btnFetchAction.visibility = View.VISIBLE
                 if (res.isText) {
+                    lastFetchedText = res.textOrUrl
+                    tvFetchTitle.text = "提取成功 · 文本内容"
                     tvFetchResult.text = res.textOrUrl
+                    btnFetchAction.text = "复制文本"
                     copyToClipboard("取件文本", res.textOrUrl)
                 } else {
-                    tvFetchResult.text = "文件：${res.fileName}\n已调用浏览器下载：${res.textOrUrl}"
+                    lastFetchedUrl = res.textOrUrl
+                    tvFetchTitle.text = "提取成功 · 文件"
+                    tvFetchResult.text = "文件名：${res.fileName}\n点击下方按钮立即下载"
+                    btnFetchAction.text = "下载文件"
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(res.textOrUrl)))
                 }
             } catch (e: Exception) {
-                tvFetchResult.text = "取件失败：${e.message}"
+                tvFetchTitle.text = "提取失败"
+                tvFetchResult.text = e.message ?: "未知错误"
+                btnFetchAction.visibility = View.GONE
             }
         }
     }
@@ -250,19 +464,20 @@ class MainActivity : AppCompatActivity() {
         lastCode = code
         progressUpload.visibility = View.GONE
         tvStatus.text = statusText
-        tvPickupCode.text = "取件码：$code"
+        tvPickupCode.text = code
         layoutResult.visibility = View.VISIBLE
         copyToClipboard("取件码", code)
     }
 
     private fun currentServerUrl(): String {
-        val raw = etServerUrl.text.toString().trim().trimEnd('/')
+        val prefs = getSharedPreferences("fcb_prefs", Context.MODE_PRIVATE)
+        val raw = (prefs.getString("server_url", "https://file.lamkc.dpdns.org") ?: "").trim().trimEnd('/')
         return if (raw.isEmpty()) "https://file.lamkc.dpdns.org" else raw
     }
 
     private fun copyToClipboard(label: String, text: String) {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText(label, text))
-        Toast.makeText(this, "已复制$label：$text", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "已复制$label", Toast.LENGTH_SHORT).show()
     }
 }
