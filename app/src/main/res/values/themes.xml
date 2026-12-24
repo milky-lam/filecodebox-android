@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.FileCodeBoxShare" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#2563EB</item>
+    </style>
+</resources>
