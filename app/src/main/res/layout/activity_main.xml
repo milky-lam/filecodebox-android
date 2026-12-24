@@ -69,6 +69,16 @@
                         android:layout_marginStart="8dp"
                         android:text="保存" />
                 </LinearLayout>
+
+                <EditText
+                    android:id="@+id/etAdminPassword"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:hint="管理密码（关闭游客上传时必填，仅存本地）"
+                    android:inputType="textPassword"
+                    android:singleLine="true"
+                    android:textSize="14sp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 

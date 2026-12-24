@@ -33,7 +33,37 @@ class FileCodeBoxClient {
         .readTimeout(300, TimeUnit.SECONDS)
         .build()
 
-    fun shareText(baseUrl: String, text: String, expireValue: Int = 1, expireStyle: String = "day"): String {
+    fun login(baseUrl: String, password: String): String {
+        val cleanBase = baseUrl.trimEnd('/')
+        val body = JSONObject().put("password", password)
+            .toString()
+            .toRequestBody("application/json; charset=utf-8".toMediaType())
+        val req = Request.Builder().url("$cleanBase/admin/login").post(body).build()
+        client.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw IOException("登录失败 (${resp.code}): $raw")
+            val json = JSONObject(raw)
+            if (json.optInt("code", 200) != 200) {
+                throw IOException(json.optString("detail", raw))
+            }
+            return json.getJSONObject("detail").getString("token")
+        }
+    }
+
+    private fun Request.Builder.withAuth(token: String?): Request.Builder {
+        if (!token.isNullOrBlank()) {
+            header("Authorization", "Bearer $token")
+        }
+        return this
+    }
+
+    fun shareText(
+        baseUrl: String,
+        token: String?,
+        text: String,
+        expireValue: Int = 1,
+        expireStyle: String = "day"
+    ): String {
         val url = "${baseUrl.trimEnd('/')}/share/text/"
         val body = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
@@ -42,7 +72,7 @@ class FileCodeBoxClient {
             .addFormDataPart("expire_style", expireStyle)
             .build()
 
-        val req = Request.Builder().url(url).post(body).build()
+        val req = Request.Builder().url(url).withAuth(token).post(body).build()
         client.newCall(req).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: $raw")
@@ -56,6 +86,7 @@ class FileCodeBoxClient {
 
     fun uploadUri(
         baseUrl: String,
+        token: String?,
         resolver: ContentResolver,
         uri: Uri,
         expireValue: Int = 1,
@@ -65,10 +96,9 @@ class FileCodeBoxClient {
         val (fileName, fileSize) = queryFileMeta(resolver, uri)
         val cleanBase = baseUrl.trimEnd('/')
 
-        // Files <= 10 MB use single direct upload; larger files use 5 MB chunked upload
         if (fileSize in 1..(10L * 1024 * 1024)) {
             onProgress(20, "正在上传 $fileName ...")
-            val code = directUpload(cleanBase, resolver, uri, fileName, fileSize, expireValue, expireStyle)
+            val code = directUpload(cleanBase, token, resolver, uri, fileName, fileSize, expireValue, expireStyle)
             onProgress(100, "上传完成")
             return UploadResult(code, fileName)
         }
@@ -87,6 +117,7 @@ class FileCodeBoxClient {
 
         val initReq = Request.Builder()
             .url("$cleanBase/chunk/upload/init/")
+            .withAuth(token)
             .post(initJson)
             .build()
 
@@ -134,6 +165,7 @@ class FileCodeBoxClient {
 
                     val chunkReq = Request.Builder()
                         .url("$cleanBase/chunk/upload/chunk/$uploadId/$index")
+                        .withAuth(token)
                         .post(mp)
                         .build()
                     client.newCall(chunkReq).execute().use { resp ->
@@ -155,6 +187,7 @@ class FileCodeBoxClient {
 
         val completeReq = Request.Builder()
             .url("$cleanBase/chunk/upload/complete/$uploadId")
+            .withAuth(token)
             .post(completeBody)
             .build()
 
@@ -195,6 +228,7 @@ class FileCodeBoxClient {
 
     private fun directUpload(
         cleanBase: String,
+        token: String?,
         resolver: ContentResolver,
         uri: Uri,
         fileName: String,
@@ -223,7 +257,7 @@ class FileCodeBoxClient {
             .addFormDataPart("file", fileName, streamBody)
             .build()
 
-        val req = Request.Builder().url("$cleanBase/share/file/").post(mp).build()
+        val req = Request.Builder().url("$cleanBase/share/file/").withAuth(token).post(mp).build()
         client.newCall(req).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: $raw")

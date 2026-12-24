@@ -28,6 +28,7 @@ class MainActivity : AppCompatActivity() {
     private val uiScope = CoroutineScope(Dispatchers.Main + Job())
 
     private lateinit var etServerUrl: EditText
+    private lateinit var etAdminPassword: EditText
     private lateinit var etShareText: EditText
     private lateinit var etPickupCodeInput: EditText
     private lateinit var progressUpload: ProgressBar
@@ -47,6 +48,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         etServerUrl = findViewById(R.id.etServerUrl)
+        etAdminPassword = findViewById(R.id.etAdminPassword)
         etShareText = findViewById(R.id.etShareText)
         etPickupCodeInput = findViewById(R.id.etPickupCodeInput)
         progressUpload = findViewById(R.id.progressUpload)
@@ -57,12 +59,19 @@ class MainActivity : AppCompatActivity() {
 
         val prefs = getSharedPreferences("fcb_prefs", Context.MODE_PRIVATE)
         val savedUrl = prefs.getString("server_url", "https://file.lamkc.dpdns.org") ?: "https://file.lamkc.dpdns.org"
+        val savedPwd = prefs.getString("admin_pwd", "") ?: ""
         etServerUrl.setText(savedUrl)
+        etAdminPassword.setText(savedPwd)
 
         findViewById<MaterialButton>(R.id.btnSaveServer).setOnClickListener {
             val u = currentServerUrl()
-            prefs.edit().putString("server_url", u).apply()
-            Toast.makeText(this, "服务器地址已保存", Toast.LENGTH_SHORT).show()
+            val p = etAdminPassword.text.toString()
+            prefs.edit()
+                .putString("server_url", u)
+                .putString("admin_pwd", p)
+                .remove("auth_token")
+                .apply()
+            Toast.makeText(this, "服务器与密码已保存", Toast.LENGTH_SHORT).show()
         }
 
         findViewById<MaterialButton>(R.id.btnPickFile).setOnClickListener {
@@ -119,6 +128,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun ensureAuthToken(server: String): String? {
+        val prefs = getSharedPreferences("fcb_prefs", Context.MODE_PRIVATE)
+        val cached = prefs.getString("auth_token", null)
+        if (!cached.isNullOrBlank()) return cached
+        val pwd = etAdminPassword.text.toString()
+        if (pwd.isBlank()) return null
+        val tok = client.login(server, pwd)
+        prefs.edit().putString("auth_token", tok).apply()
+        return tok
+    }
+
+    private fun refreshAuthToken(server: String): String? {
+        val prefs = getSharedPreferences("fcb_prefs", Context.MODE_PRIVATE)
+        prefs.edit().remove("auth_token").apply()
+        val pwd = etAdminPassword.text.toString()
+        if (pwd.isBlank()) return null
+        val tok = client.login(server, pwd)
+        prefs.edit().putString("auth_token", tok).apply()
+        return tok
+    }
+
     private fun startUploadUri(uri: Uri) {
         val server = currentServerUrl()
         layoutResult.visibility = View.GONE
@@ -129,10 +159,26 @@ class MainActivity : AppCompatActivity() {
         uiScope.launch {
             try {
                 val res = withContext(Dispatchers.IO) {
-                    client.uploadUri(server, contentResolver, uri) { pct, msg ->
-                        runOnUiThread {
-                            progressUpload.progress = pct
-                            tvStatus.text = msg
+                    var tok = ensureAuthToken(server)
+                    try {
+                        client.uploadUri(server, tok, contentResolver, uri) { pct, msg ->
+                            runOnUiThread {
+                                progressUpload.progress = pct
+                                tvStatus.text = msg
+                            }
+                        }
+                    } catch (e: Exception) {
+                        val m = e.message.orEmpty()
+                        if (m.contains("401") || m.contains("403")) {
+                            tok = refreshAuthToken(server)
+                            client.uploadUri(server, tok, contentResolver, uri) { pct, msg ->
+                                runOnUiThread {
+                                    progressUpload.progress = pct
+                                    tvStatus.text = msg
+                                }
+                            }
+                        } else {
+                            throw e
                         }
                     }
                 }
@@ -154,7 +200,18 @@ class MainActivity : AppCompatActivity() {
         uiScope.launch {
             try {
                 val code = withContext(Dispatchers.IO) {
-                    client.shareText(server, txt)
+                    var tok = ensureAuthToken(server)
+                    try {
+                        client.shareText(server, tok, txt)
+                    } catch (e: Exception) {
+                        val m = e.message.orEmpty()
+                        if (m.contains("401") || m.contains("403")) {
+                            tok = refreshAuthToken(server)
+                            client.shareText(server, tok, txt)
+                        } else {
+                            throw e
+                        }
+                    }
                 }
                 progressUpload.isIndeterminate = false
                 showSuccess(code, "文本分享成功")
