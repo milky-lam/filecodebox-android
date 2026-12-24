@@ -272,7 +272,7 @@ class MainActivity : AppCompatActivity() {
             .setDuration(160)
             .setInterpolator(DecelerateInterpolator())
             .withEndAction {
-                outgoing.visibility = View.GONE
+                outgoing.visibility = View.INVISIBLE
                 outgoing.alpha = 1f
                 outgoing.translationX = 0f
             }
@@ -319,7 +319,7 @@ class MainActivity : AppCompatActivity() {
             .translationX(-shift)
             .setDuration(140)
             .withEndAction {
-                outgoing.visibility = View.GONE
+                outgoing.visibility = View.INVISIBLE
                 outgoing.alpha = 1f
                 outgoing.translationX = 0f
             }

@@ -344,7 +344,7 @@
                     android:background="@drawable/bg_card_glass"
                     android:orientation="vertical"
                     android:padding="20dp"
-                    android:visibility="gone">
+                    android:visibility="invisible">
 
                     <!-- 带滑动滑块的子模式切换：传文件 / 传文本 -->
                     <FrameLayout
@@ -389,77 +389,82 @@
                         </LinearLayout>
                     </FrameLayout>
 
-                    <!-- 虚线点击上传区 -->
-                    <LinearLayout
-                        android:id="@+id/btnDropzoneUpload"
+                    <!-- 固定高度内容区：避免切换上传文件/分享文本时卡片高度跳动 -->
+                    <FrameLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="16dp"
-                        android:background="@drawable/bg_dropzone_dashed"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:orientation="vertical"
-                        android:paddingHorizontal="16dp"
-                        android:paddingVertical="30dp">
+                        android:layout_marginTop="16dp">
 
-                        <ImageView
-                            android:layout_width="42dp"
-                            android:layout_height="42dp"
-                            android:src="@drawable/ic_upload_cloud" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:text="点击选择文件上传"
-                            android:textColor="#F4F4F5"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:text="支持系统分享直传 · 最高 500MB 分片秒传"
-                            android:textColor="#A1A1AA"
-                            android:textSize="12sp" />
-                    </LinearLayout>
-
-                    <!-- 文本输入区 -->
-                    <LinearLayout
-                        android:id="@+id/layoutTextInputArea"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="16dp"
-                        android:orientation="vertical"
-                        android:visibility="gone">
-
-                        <EditText
-                            android:id="@+id/etShareText"
+                        <!-- 虚线点击上传区 -->
+                        <LinearLayout
+                            android:id="@+id/btnDropzoneUpload"
                             android:layout_width="match_parent"
-                            android:layout_height="130dp"
-                            android:background="@drawable/bg_input_box"
-                            android:gravity="top|start"
-                            android:hint="在此粘贴或输入要分享的文字内容..."
-                            android:padding="14dp"
-                            android:textColor="#F4F4F5"
-                            android:textColorHint="#52525B"
-                            android:textSize="14sp" />
+                            android:layout_height="196dp"
+                            android:background="@drawable/bg_dropzone_dashed"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:orientation="vertical"
+                            android:paddingHorizontal="16dp">
 
-                        <androidx.appcompat.widget.AppCompatButton
-                            android:id="@+id/btnSendText"
+                            <ImageView
+                                android:layout_width="42dp"
+                                android:layout_height="42dp"
+                                android:src="@drawable/ic_upload_cloud" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                android:text="点击选择文件上传"
+                                android:textColor="#F4F4F5"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:text="支持系统分享直传 · 最高 500MB 分片秒传"
+                                android:textColor="#A1A1AA"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <!-- 文本输入区 -->
+                        <LinearLayout
+                            android:id="@+id/layoutTextInputArea"
                             android:layout_width="match_parent"
-                            android:layout_height="48dp"
-                            android:layout_marginTop="12dp"
-                            android:background="@drawable/bg_primary_gradient"
-                            android:stateListAnimator="@null"
-                            android:text="生成取件码"
-                            android:textAllCaps="false"
-                            android:textColor="#FFFFFF"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
+                            android:layout_height="196dp"
+                            android:orientation="vertical"
+                            android:visibility="invisible">
+
+                            <EditText
+                                android:id="@+id/etShareText"
+                                android:layout_width="match_parent"
+                                android:layout_height="0dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_input_box"
+                                android:gravity="top|start"
+                                android:hint="在此粘贴或输入要分享的文字内容..."
+                                android:padding="14dp"
+                                android:textColor="#F4F4F5"
+                                android:textColorHint="#52525B"
+                                android:textSize="14sp" />
+
+                            <androidx.appcompat.widget.AppCompatButton
+                                android:id="@+id/btnSendText"
+                                android:layout_width="match_parent"
+                                android:layout_height="48dp"
+                                android:layout_marginTop="12dp"
+                                android:background="@drawable/bg_primary_gradient"
+                                android:stateListAnimator="@null"
+                                android:text="生成取件码"
+                                android:textAllCaps="false"
+                                android:textColor="#FFFFFF"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                    </FrameLayout>
 
                     <!-- 有效期选项 -->
                     <LinearLayout
