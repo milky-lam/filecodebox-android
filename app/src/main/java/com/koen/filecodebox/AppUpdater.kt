@@ -7,7 +7,6 @@ import android.os.Build
 import androidx.core.content.FileProvider
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -24,8 +23,8 @@ data class ReleaseInfo(
 
 class AppUpdater {
     companion object {
-        private const val LATEST_RELEASE_API =
-            "https://api.github.com/repos/milky-lam/filecodebox-android/releases/latest"
+        private const val REPO_BASE = "https://github.com/milky-lam/filecodebox-android"
+        private const val LATEST_RELEASE_PAGE = "$REPO_BASE/releases/latest"
 
         fun currentVersionName(context: Context): String {
             return try {
@@ -59,37 +58,52 @@ class AppUpdater {
         .build()
 
     fun checkLatestRelease(): ReleaseInfo? {
+        // 使用网页版 /releases/latest 302 重定向获取最新版本号，避免 api.github.com 在共享 IP 下触发 403 限流
         val req = Request.Builder()
-            .url(LATEST_RELEASE_API)
-            .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "FileCodeBox-Android-Updater")
+            .url(LATEST_RELEASE_PAGE)
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) FileCodeBox-Updater")
             .get()
             .build()
 
+        val finalUrl: String
+        val pageHtml: String
         client.newCall(req).execute().use { resp ->
-            val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) throw IOException("检查更新失败 (HTTP ${resp.code})")
-            val json = JSONObject(raw)
-            val tag = json.optString("tag_name").trim()
-            val ver = tag.removePrefix("v")
-            val body = json.optString("body").ifBlank { "常规功能优化与体验改进" }
-            val htmlUrl = json.optString("html_url")
-            val assets = json.optJSONArray("assets") ?: return null
-
-            var apkUrl = ""
-            var sizeBytes = 0L
-            for (i in 0 until assets.length()) {
-                val item = assets.getJSONObject(i)
-                val name = item.optString("name")
-                if (name.endsWith(".apk", ignoreCase = true)) {
-                    apkUrl = item.optString("browser_download_url")
-                    sizeBytes = item.optLong("size", 0L)
-                    break
-                }
-            }
-            if (apkUrl.isBlank()) return null
-            return ReleaseInfo(tag, ver, body, apkUrl, htmlUrl, sizeBytes)
+            finalUrl = resp.request.url.toString()
+            pageHtml = resp.body?.string().orEmpty()
         }
+
+        val tag = finalUrl.trimEnd('/').substringAfterLast('/')
+        if (!tag.startsWith("v") || tag == "latest") return null
+
+        val ver = tag.removePrefix("v")
+        val apkUrl = "$REPO_BASE/releases/download/$tag/app-debug.apk"
+        var sizeBytes = 0L
+        try {
+            val headReq = Request.Builder()
+                .url(apkUrl)
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) FileCodeBox-Updater")
+                .head()
+                .build()
+            client.newCall(headReq).execute().use { hResp ->
+                if (!hResp.isSuccessful) return null
+                sizeBytes = hResp.header("Content-Length")?.toLongOrNull() ?: 0L
+            }
+        } catch (_: Exception) {
+            // 若 HEAD 探测异常，仍允许尝试更新
+        }
+
+        val notes = Regex("""<div[^>]*class="[^"]*markdown-body[^"]*"[^>]*>(.*?)</div>""", RegexOption.DOT_MATCHES_ALL)
+            .find(pageHtml)
+            ?.groupValues?.getOrNull(1)
+            ?.replace(Regex("<[^>]+>"), " ")
+            ?.replace(Regex("\\s+"), " ")
+            ?.trim()
+            ?.take(200)
+            ?.ifBlank { null }
+            ?: "新版功能优化与体验改进"
+
+        return ReleaseInfo(tag, ver, notes, apkUrl, finalUrl, sizeBytes)
     }
 
     fun downloadApk(
