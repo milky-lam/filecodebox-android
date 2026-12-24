@@ -40,10 +40,21 @@ jobs:
           echo "tag=$TAG" >> $GITHUB_OUTPUT
           echo "ver=$VER" >> $GITHUB_OUTPUT
 
-      - name: Build & Rename APK
+      - name: Decode Signing Keystore
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
         run: |
-          gradle assembleDebug -PversionCode=${{ github.run_number }} -PversionName=${{ steps.ver.outputs.ver }} --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk "FileCodeBox-${{ steps.ver.outputs.tag }}.apk"
+          echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > "${{ runner.temp }}/release.p12"
+
+      - name: Build & Rename Release APK
+        env:
+          SIGNING_KEYSTORE_PATH: ${{ runner.temp }}/release.p12
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          gradle assembleRelease -PversionCode=${{ github.run_number }} -PversionName=${{ steps.ver.outputs.ver }} --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk "FileCodeBox-${{ steps.ver.outputs.tag }}.apk"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
