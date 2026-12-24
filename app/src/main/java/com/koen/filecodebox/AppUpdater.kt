@@ -77,7 +77,7 @@ class AppUpdater {
         if (!tag.startsWith("v") || tag == "latest") return null
 
         val ver = tag.removePrefix("v")
-        val apkUrl = "$REPO_BASE/releases/download/$tag/app-debug.apk"
+        val apkUrl = "$REPO_BASE/releases/download/$tag/FileCodeBox-$tag.apk"
         var sizeBytes = 0L
         try {
             val headReq = Request.Builder()
