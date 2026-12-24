@@ -13,7 +13,11 @@ import okio.BufferedSink
 import org.json.JSONObject
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 data class UploadResult(
     val code: String,
@@ -143,40 +147,52 @@ class FileCodeBoxClient {
             }
         }
 
-        val buffer = ByteArray(chunkSize)
-        resolver.openInputStream(uri)?.use { input ->
-            for (index in 0 until totalChunks) {
-                var readTotal = 0
-                while (readTotal < chunkSize) {
-                    val n = input.read(buffer, readTotal, chunkSize - readTotal)
-                    if (n <= 0) break
-                    readTotal += n
-                }
-                if (readTotal <= 0) break
+        val permits = Semaphore(3)
+        val pool = Executors.newFixedThreadPool(3)
+        val completed = AtomicInteger(uploadedSet.size)
+        val firstError = AtomicReference<Throwable?>(null)
 
-                if (!uploadedSet.contains(index)) {
-                    val pct = 10 + ((index + 1) * 85 / totalChunks)
-                    onProgress(pct, "正在上传分片 ${index + 1}/$totalChunks ...")
-                    val partBody = buffer.toRequestBody("application/octet-stream".toMediaType(), 0, readTotal)
-                    val mp = MultipartBody.Builder()
-                        .setType(MultipartBody.FORM)
-                        .addFormDataPart("chunk", fileName, partBody)
-                        .build()
+        try {
+            resolver.openInputStream(uri)?.use { input ->
+                for (index in 0 until totalChunks) {
+                    if (firstError.get() != null) break
+                    val buf = ByteArray(chunkSize)
+                    var readTotal = 0
+                    while (readTotal < chunkSize) {
+                        val n = input.read(buf, readTotal, chunkSize - readTotal)
+                        if (n <= 0) break
+                        readTotal += n
+                    }
+                    if (readTotal <= 0) break
 
-                    val chunkReq = Request.Builder()
-                        .url("$cleanBase/chunk/upload/chunk/$uploadId/$index")
-                        .withAuth(token)
-                        .post(mp)
-                        .build()
-                    client.newCall(chunkReq).execute().use { resp ->
-                        val raw = resp.body?.string().orEmpty()
-                        if (!resp.isSuccessful) {
-                            throw IOException("分片 $index 上传失败 (${resp.code}): $raw")
+                    if (uploadedSet.contains(index)) continue
+
+                    permits.acquire()
+                    if (firstError.get() != null) {
+                        permits.release()
+                        break
+                    }
+                    val chunkBytes = if (readTotal == buf.size) buf else buf.copyOf(readTotal)
+                    pool.submit {
+                        try {
+                            uploadChunkWithRetry(cleanBase, token, uploadId, index, fileName, chunkBytes)
+                            val done = completed.incrementAndGet()
+                            val pct = 10 + (done * 85 / totalChunks).coerceAtMost(85)
+                            onProgress(pct, "3线程并发上传中 ($done/$totalChunks) ...")
+                        } catch (t: Throwable) {
+                            firstError.compareAndSet(null, t)
+                        } finally {
+                            permits.release()
                         }
                     }
                 }
-            }
-        } ?: throw IOException("无法读取所选文件")
+            } ?: throw IOException("无法读取所选文件")
+        } finally {
+            pool.shutdown()
+            pool.awaitTermination(30, TimeUnit.MINUTES)
+        }
+
+        firstError.get()?.let { throw IOException(it.message ?: "分片上传失败", it) }
 
         onProgress(96, "正在合并文件...")
         val completeBody = JSONObject()
@@ -224,6 +240,43 @@ class FileCodeBoxClient {
             val resolved = if (text.startsWith("/")) "$cleanBase$text" else text
             return FetchResult(isText, name, resolved)
         }
+    }
+
+    private fun uploadChunkWithRetry(
+        cleanBase: String,
+        token: String?,
+        uploadId: String,
+        index: Int,
+        fileName: String,
+        chunkBytes: ByteArray
+    ) {
+        var lastErr: IOException? = null
+        for (attempt in 1..2) {
+            try {
+                val partBody = chunkBytes.toRequestBody("application/octet-stream".toMediaType())
+                val mp = MultipartBody.Builder()
+                    .setType(MultipartBody.FORM)
+                    .addFormDataPart("chunk", fileName, partBody)
+                    .build()
+
+                val chunkReq = Request.Builder()
+                    .url("$cleanBase/chunk/upload/chunk/$uploadId/$index")
+                    .withAuth(token)
+                    .post(mp)
+                    .build()
+                client.newCall(chunkReq).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        throw IOException("分片 $index 上传失败 (${resp.code}): $raw")
+                    }
+                }
+                return
+            } catch (e: IOException) {
+                lastErr = e
+                if (attempt == 2) throw e
+            }
+        }
+        if (lastErr != null) throw lastErr
     }
 
     private fun directUpload(
